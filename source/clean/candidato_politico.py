@@ -108,12 +108,30 @@ def main():
     #states = ['AC', 'AL']
     years, states = multiply_cartesian(years, states)
     results = pd.concat(map(clean_election, states, years), sort=True)
-    # Build politico_id: use CPF when available, fall back to titulo
+    # Build politico_id: CPF, else 'T'+titulo, else one id per candidacy
+    # ('S<year>_<SQ_CANDIDATO>'). An id is not used if it appears in more
+    # than one municipality or state in the same election: one person stands
+    # in one place per election, so such an id is a placeholder TSE fills in
+    # for unknown CPFs/titulos ("1", "T40", "T4", "373788215" on "NULO"
+    # ballots, "99999999999") or a mistyped CPF shared by two people. Before
+    # this rule those ids merged thousands of candidacies ("1": 1,215; "T40":
+    # 1,136). A per-candidacy id cannot follow a person across elections,
+    # but it never merges two people. Ids keep their existing formatting.
     cpf_str = results['cpf'].astype(str).where(results['cpf'].notna())
-    titulo_str = (results.get('titulo', pd.Series(dtype=str))
+    titulo_str = (results.get('titulo', pd.Series(index=results.index, dtype=str))
                   .astype(str).str.strip().str.replace(r'\D', '', regex=True))
     titulo_str = titulo_str.where(titulo_str != '')
-    politico_id = cpf_str.fillna('T' + titulo_str)
+
+    def one_place_per_election(ids):
+        g = results.assign(_id=ids).groupby(['_id', 'year'])
+        return ~((g['municipio_id'].transform('nunique') > 1)
+                 | (g['estado'].transform('nunique') > 1))
+    cpf_id = cpf_str.where(one_place_per_election(cpf_str))
+    titulo_id = ('T' + titulo_str).where(lambda t: one_place_per_election(t))
+    nodot = lambda x: x.astype(str).str.replace(r'\.0$', '', regex=True)
+    per_candidacy = ('S' + nodot(results['year']) + '_' + nodot(results['SQ_CANDIDATO'])
+                     ).where(results['SQ_CANDIDATO'].notna())
+    politico_id = cpf_id.fillna(titulo_id).fillna(per_candidacy)
     results['politico_id'] = politico_id
     results = results.query('politico_id.notnull()')
     cols = {
