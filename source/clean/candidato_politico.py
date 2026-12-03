@@ -117,10 +117,21 @@ def main():
     # this rule those ids merged thousands of candidacies ("1": 1,215; "T40":
     # 1,136). A per-candidacy id cannot follow a person across elections,
     # but it never merges two people. Ids keep their existing formatting.
-    cpf_str = results['cpf'].astype(str).where(results['cpf'].notna())
+    # A CPF or titulo is also not used unless it looks like a real one (at
+    # least 5 digits, not one digit repeated; real ones that lost leading
+    # zeros keep 7+): this catches a placeholder that occurs only once or in
+    # one place ("99999999999", titulo "-4.0" -> "T40" for two PE state
+    # deputies in 2022). The per-candidacy id needs
+    # a real candidacy (SQ_CANDIDATO > 0, known year): vote rows TSE could
+    # not match to a candidate carry SQ_CANDIDATO -1 and are dropped.
+    def plausible(ids):
+        d = ids.str.replace(r'\.0$', '', regex=True).str.replace(r'\D', '', regex=True)
+        repeated = d.str.fullmatch('|'.join(f'{i}+' for i in range(10))).fillna(False).astype(bool)
+        return ids.where((d.str.len() >= 5) & ~repeated)
+    cpf_str = plausible(results['cpf'].astype(str).where(results['cpf'].notna()))
     titulo_str = (results.get('titulo', pd.Series(index=results.index, dtype=str))
                   .astype(str).str.strip().str.replace(r'\D', '', regex=True))
-    titulo_str = titulo_str.where(titulo_str != '')
+    titulo_str = plausible(titulo_str.where(titulo_str != ''))
 
     def one_place_per_election(ids):
         g = results.assign(_id=ids).groupby(['_id', 'year'])
@@ -130,7 +141,8 @@ def main():
     titulo_id = ('T' + titulo_str).where(lambda t: one_place_per_election(t))
     nodot = lambda x: x.astype(str).str.replace(r'\.0$', '', regex=True)
     per_candidacy = ('S' + nodot(results['year']) + '_' + nodot(results['SQ_CANDIDATO'])
-                     ).where(results['SQ_CANDIDATO'].notna())
+                     ).where((pd.to_numeric(results['SQ_CANDIDATO'], errors='coerce') > 0)
+                             & results['year'].notna())
     politico_id = cpf_id.fillna(titulo_id).fillna(per_candidacy)
     results['politico_id'] = politico_id
     results = results.query('politico_id.notnull()')
