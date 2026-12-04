@@ -1,5 +1,21 @@
 # TODOs
 
+- [ ] **Fix the candidato `suplementar` flag: it is never set, so supplementary races pool with regular ones in margins**
+  - `clean_election` sets it with `eleicao.str.contains('suplem|nova')` after
+    `clean_text_columns` has uppercased `eleicao`, so it never matches: all 974
+    rows with SUPLEMENTAR in the name have 0, other rows NaN (found by HostEdu
+    2026-12-04). The margin and elected/not-elected vote-threshold groupbys key
+    on it, so a supplementary race is pooled with the regular race in the same
+    district (269 rows 2008, 217 2012, 11 2014, 447 2016, 16 2020, 95 2024 by
+    name match alone).
+  - Names are free text ("MAJORITARIA CRICIUMA", "SUP DE ...", "AGUA BOA MG
+    67A ZE", "CONQUISTA DOESTEMTMAR2017"), so a name regex misses many. Use
+    TSE's election type (CD/NM_TIPO_ELEICAO, as `eleicao.py` does) where the
+    raw files carry it; else treat any name other than the year's regular one
+    as supplementary.
+  - Changes margins/`elected` for other projects' RD samples: check consumers
+    before rebuilding. The politico_id rule no longer uses the flag (9dc2b46).
+  - created: 2026-12-04
 - [ ] **Run poll_weighting + poll_operations at universe scale if a later analysis needs them**
   - dropped from the 2026-10-20 Panel-B universe run (not Panel-B levers:
     weighting is a robustness flag, operations is methodology QC). Both are
