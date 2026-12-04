@@ -133,8 +133,12 @@ def main():
                   .astype(str).str.strip().str.replace(r'\D', '', regex=True))
     titulo_str = plausible(titulo_str.where(titulo_str != ''))
 
+    # An election is a year x regular/supplementary: a person can stand in
+    # the regular election and in a supplementary one elsewhere in the same
+    # year (CPF 11046260472, 2016: Porto Velho and Candeias do Jamari).
     def one_place_per_election(ids):
-        g = results.assign(_id=ids).groupby(['_id', 'year'])
+        g = results.assign(_id=ids).groupby(['_id', 'year', 'suplementar'],
+                                            dropna=False)
         return ~((g['municipio_id'].transform('nunique') > 1)
                  | (g['estado'].transform('nunique') > 1))
     cpf_id = cpf_str.where(one_place_per_election(cpf_str))
