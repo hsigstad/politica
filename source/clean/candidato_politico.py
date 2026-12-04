@@ -108,6 +108,7 @@ def main():
     #states = ['AC', 'AL']
     years, states = multiply_cartesian(years, states)
     results = pd.concat(map(clean_election, states, years), sort=True)
+    results['suplementar'] = supplementary_flag(results)
     # Build politico_id: CPF, else 'T'+titulo, else one id per candidacy
     # ('S<year>_<SQ_CANDIDATO>'). An id is not used if it appears in more
     # than one municipality or state in the same election: one person stands
@@ -139,9 +140,7 @@ def main():
     # Supplementary names are free text, so the name, not the suplementar
     # flag, tells them apart. A blank name (candidacies without vote rows)
     # counts as the year's regular election, its most common name.
-    regular = results.groupby('year')['eleicao'].agg(
-        lambda x: x.mode().iat[0] if x.notna().any() else None)
-    election = results['eleicao'].fillna(results['year'].map(regular))
+    election = results['eleicao'].fillna(results['year'].map(regular_election(results)))
 
     def one_place_per_election(ids):
         g = results.assign(_id=ids, _el=election).groupby(
@@ -215,6 +214,29 @@ def main():
     candidato.to_csv(candidato_file, index=False)
     politico.to_csv(politico_file, index=False)
     return politico, candidato
+
+
+def regular_election(results):
+    """The year's regular election name (DS_ELEICAO), its most common one."""
+    return results.groupby('year')['eleicao'].agg(
+        lambda x: x.mode().iat[0] if x.notna().any() else None)
+
+
+def supplementary_flag(results):
+    """1 if the candidacy's election is not the year's regular election.
+
+    Supplementary election names are free text ("ELEICAO SUPLEMENTAR DE X",
+    "NOVA ELEICAO X", "MAJORITARIA X", "X MG 67A ZE"), so a name pattern
+    misses many; every year has one regular name, and any other name is a
+    supplementary election. A name that starts with the regular one is the
+    regular election ("ELEICOES MUNICIPAIS 2020 AP": Macapa, postponed).
+    NaN where the candidacy has no vote rows (no election name).
+    """
+    regular = results['year'].map(regular_election(results)).fillna('').astype(str)
+    name = results['eleicao'].fillna('').astype(str)
+    is_regular = pd.Series([n.startswith(r) for n, r in zip(name, regular)],
+                           index=results.index)
+    return (~is_regular).astype(float).where(results['eleicao'].notna())
 
 
 def multiply_cartesian(list1, list2):
@@ -338,8 +360,6 @@ def clean_variables(results, year):
         float)
     results = clean.clean_text_columns(results)
     results['politico'] = clean.clean_text(results['politico'])
-    results['suplementar'] = (
-        results.eleicao.fillna('').str.contains('suplem|nova')) * 1
     if int(year) % 4 == 0:
         results['district'] = pd.to_numeric(
             results['district'].apply(clean_district), errors='coerce')
@@ -375,6 +395,9 @@ def add_office_type(results):
 
 
 def add_win_margin(results):
+    # Races are per election name (eleicao), so a supplementary race is not
+    # pooled with the regular race in the same district and year. (Keyed on
+    # the suplementar flag until 2026-12-04; it was never set.)
     # upperthreshold: the votes of the person who got
     # elected who got the fewest votes
     # lowerthreshold: the votes of the person who did
@@ -385,17 +408,17 @@ def add_win_margin(results):
                 'notelectedvotes'] = results['votes']
     results['upperthreshold_pr'] = (results.groupby(
         ['year', 'district', 'office', 'round', 'coalition',
-         'suplementar'])['electedvotes'].transform('min'))
+         'eleicao'])['electedvotes'].transform('min'))
     results['upperthreshold_majority'] = (results.groupby(
         ['year', 'district', 'office', 'round',
-         'suplementar'])['electedvotes'].transform('min'))
+         'eleicao'])['electedvotes'].transform('min'))
     results['lowerthreshold_pr'] = (results.groupby(
         ['year', 'district', 'office', 'round', 'coalition',
-         'suplementar'])['notelectedvotes'].transform('max'))
+         'eleicao'])['notelectedvotes'].transform('max'))
     results['lowerthreshold_majority'] = (results.groupby(
         ['year', 'district', 'office', 'round',
-         'suplementar'])['notelectedvotes'].transform('max'))
-    grouped = results.groupby(['district', 'office', 'round', 'suplementar'])
+         'eleicao'])['notelectedvotes'].transform('max'))
+    grouped = results.groupby(['district', 'office', 'round', 'eleicao'])
     results['nseats'] = grouped['electeddummy'].transform('sum')
     results['totalvotes'] = grouped['votes'].transform('sum')
     results['margin'] = results.apply(calculate_win_margin, axis=1)
